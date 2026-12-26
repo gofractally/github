@@ -1,3 +1,5 @@
+import type { ChangeEvent, Dispatch, ReactNode, SyntheticEvent } from "react";
+import type { Account, AccessRequest as AccessRequestData, Args, Call, Connection, Method } from "./contracts.js";
 import {
   createElement as h,
   Fragment,
@@ -11,12 +13,43 @@ import { dock } from "/common/common-lib.js";
 import { useCatalog } from "./catalog.js";
 import { explorer } from "./explore.js";
 
-const request = new URLSearchParams(location.search).get("request");
-const scope = (write) => (write ? "Fetch and push" : "Fetch only");
-const scopeName = (repo) => (repo === "*" ? "all repositories this token can access" : repo);
+type ReviewPrompt = {repo: string; credential: string; detail: string} & (
+  | {action: "Disconnect"}
+  | {action: "Replace token" | "Continue to Vault"; write: boolean}
+);
+interface State {
+  pending: boolean;
+  ask: AccessRequestData | null;
+  requestFailed: boolean;
+  busy: boolean;
+  manage: boolean;
+  coverage: "one" | "all";
+  value: string;
+  write: boolean;
+  message: string;
+  review: ReviewPrompt | null;
+  back: string;
+  refresh: number;
+  profile: number;
+  stamp?: string;
+}
+type FormPatch = Partial<Pick<State, "coverage" | "value" | "write" | "message">>;
+type Action =
+  | {type: "mode" | "begin" | "end" | "requestFailed" | "retryRequest" | "dismissRequest" | "connected" | "profile"}
+  | {type: "form"; fields: FormPatch}
+  | {type: "message"; text: string}
+  | {type: "review"; review: ReviewPrompt | null}
+  | {type: "ask"; ask: AccessRequestData; stamp: string}
+  | {type: "decided"; app: string; allow: boolean};
+type Upgrade = (repo: string) => void;
+type Command = () => void;
+
+const request = new URLSearchParams(location.search).get("request") ?? "";
+const scope = (write: boolean) => (write ? "Fetch and push" : "Fetch only");
+const scopeName = (repo: string) => (repo === "*" ? "all repositories this token can access" : repo);
 const failure =
   "Unable to complete this request. Check your connection, Vault and the active Home account.";
-function normalize(value, allowUrl = false) {
+function normalize(value: unknown, allowUrl = false) {
   if (typeof value !== "string") return "";
   const raw = value.trim().toLowerCase();
   const match = allowUrl && /^https:\/\/github\.com\/([a-z0-9-]+\/[a-z0-9_.-]+)\/?$/.exec(raw);
@@ -27,7 +60,7 @@ function normalize(value, allowUrl = false) {
     : "";
 }
 
-const initial = {
+const initial: State = {
   pending: /^[a-f0-9]{32}$/.test(request),
   ask: null,
   requestFailed: false,
@@ -45,7 +78,7 @@ const initial = {
 
 // Every interaction is a command or a pure transition of session-local UI
 // state. The service owns connections and grants, never an optimistic copy.
-function reduce(s, event) {
+function reduce(s: State, event: Action): State {
   switch (event.type) {
     case "mode":
       return { ...s, manage: !s.manage, message: "" };
@@ -119,7 +152,7 @@ function reduce(s, event) {
   }
 }
 
-function UnavailableRequest({ retry, dismiss }) {
+function UnavailableRequest({ retry, dismiss }: {retry: Command; dismiss: Command}) {
   return h(
     "section",
     { id: "approval", "aria-labelledby": "request-error" },
@@ -138,10 +171,11 @@ function UnavailableRequest({ retry, dismiss }) {
   );
 }
 
-function Review({ review, cancel, proceed }) {
-  const ref = useRef(null);
+function Review({ review, cancel, proceed }: {review: ReviewPrompt; cancel: Command; proceed: Command}) {
+  const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const dialog = ref.current;
+    if (!dialog) return;
     dialog.showModal();
     return () => dialog.close();
   }, []);
@@ -153,7 +187,7 @@ function Review({ review, cancel, proceed }) {
       ref,
       "aria-labelledby": "review-title",
       "aria-describedby": "review-detail",
-      onCancel: (e) => {
+      onCancel: (e: SyntheticEvent<HTMLDialogElement>) => {
         e.preventDefault();
         cancel();
       },
@@ -181,7 +215,11 @@ function Review({ review, cancel, proceed }) {
   );
 }
 
-function AccessRequest({ ask: r, decide, upgrade }) {
+function AccessRequest({ ask: r, decide, upgrade }: {
+  ask: AccessRequestData;
+  decide(allow: boolean): void;
+  upgrade: Upgrade;
+}) {
   const identity = r.kind === "identity";
   const question = identity
     ? "Share your GitHub identity with @" + r.app + "?"
@@ -233,7 +271,11 @@ function AccessRequest({ ask: r, decide, upgrade }) {
   );
 }
 
-function Connections({ rows, revoke, disconnect }) {
+function Connections({ rows, revoke, disconnect }: {
+  rows: Connection[];
+  revoke(repo: string, app: string): void;
+  disconnect(repo: string): void;
+}) {
   return h(
     "section",
     null,
@@ -271,14 +313,20 @@ function Connections({ rows, revoke, disconnect }) {
   );
 }
 
-function ConnectionForm({ state, rows, ask, dispatch, connect }) {
+function ConnectionForm({ state, rows, ask, dispatch, connect }: {
+  state: State;
+  rows: Connection[];
+  ask: AccessRequestData | null;
+  dispatch: Dispatch<Action>;
+  connect(repo: string, write: boolean, replacing: boolean): void;
+}) {
   const { coverage, value, write, busy } = state;
   const locked = ask && ask.kind !== "identity";
   const broad = coverage === "all";
   const repo = broad ? "*" : normalize(value, true);
   const replacing = rows.some((row) => row.repo === repo);
-  const change = (fields) => dispatch({ type: "form", fields });
-  function edit(e) {
+  const change = (fields: FormPatch) => dispatch({ type: "form", fields });
+  function edit(e: ChangeEvent<HTMLInputElement>) {
     const value = e.target.value;
     if (/github_pat_|gh[pousr]_/i.test(value))
       change({
@@ -304,7 +352,7 @@ function ConnectionForm({ state, rows, ask, dispatch, connect }) {
           {
             id: "coverage",
             value: coverage,
-            onChange: (e) => change({ coverage: e.target.value }),
+            onChange: (e: ChangeEvent<HTMLSelectElement>) => change({ coverage: e.target.value === "all" ? "all" : "one" }),
             disabled: !!locked && (ask.repo === "*" || ask.connection === ask.repo),
           },
           h("option", { value: "all" }, "All repositories this token can access"),
@@ -321,7 +369,7 @@ function ConnectionForm({ state, rows, ask, dispatch, connect }) {
             id: "scope-select",
             value: write ? "write" : "read",
             disabled: !!locked,
-            onChange: (e) => change({ write: e.target.value === "write" }),
+            onChange: (e: ChangeEvent<HTMLSelectElement>) => change({ write: e.target.value === "write" }),
           },
           h("option", { value: "read" }, "Fetch only"),
           h("option", { value: "write" }, "Fetch and push"),
@@ -428,18 +476,24 @@ function ConnectionForm({ state, rows, ask, dispatch, connect }) {
 
 // Only the repository workbench owns an imperative subtree. A grant update
 // does not discard the branch, file or pending clone, or read /user again.
-function Explorer({ account, sources, visible, upgrade }) {
-  const root = useRef(null);
+function Explorer({ account, sources, visible, upgrade }: {
+  account: Account;
+  sources: string;
+  visible: boolean;
+  upgrade: Upgrade;
+}) {
+  const root = useRef<HTMLDivElement>(null);
   const action = useRef(upgrade);
   useLayoutEffect(() => {
     action.current = upgrade;
   });
   useLayoutEffect(() => {
     const node = root.current;
+    if (!node) return;
     let active = true;
-    const call = async (...args) => {
+    const call: Call = async <K extends Method>(method: K, ...args: Args<K>) => {
       if (!active) throw Error();
-      const response = await account.call(...args);
+      const response = await account.call(method, ...args);
       if (!active) throw Error();
       return response;
     };
@@ -454,16 +508,21 @@ function Explorer({ account, sources, visible, upgrade }) {
 
 // Only Vault's explicit setup ticket uses its completion protocol. It is
 // never used to refresh grants or to discover changes to connections.
-async function setup(account, method, args) {
+async function setup(account: Account, ...[method, args]:
+  | ["extend_profile", {repo: string}]
+  | ["connect", {repo: string; write: boolean}]
+) {
   const until = Date.now() + 300000;
   let ticket = "";
   for (;;) {
     if (Date.now() > until) throw Error();
-    const result = await account.call(method, { ...args, ticket });
+    const result = method === "connect"
+      ? await account.call(method, { ...args, ticket })
+      : await account.call(method, { ...args, ticket });
     if (!result.pending) return result;
     if (!result.ticket) throw Error();
     ticket = result.ticket;
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const stop = () => {
         clearTimeout(timer);
         reject(Error());
@@ -478,7 +537,13 @@ async function setup(account, method, args) {
   }
 }
 
-function Session({ account, connections: rows, generation, acceptRequest, consume }) {
+function Session({ account, connections: rows, generation, acceptRequest, consume }: {
+  account: Account;
+  connections: Connection[];
+  generation?: string;
+  acceptRequest: boolean;
+  consume: Command;
+}) {
   const [state, dispatch] = useReducer(reduce, {
     ...initial,
     pending: acceptRequest && initial.pending,
@@ -514,8 +579,8 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
     };
   }, [account, pending, ask, busy, stamp, requestFailed]);
 
-  const say = (text) => dispatch({ type: "message", text });
-  async function run(fn) {
+  const say = (text: string) => dispatch({ type: "message", text });
+  async function run(fn: () => Promise<void>) {
     if (!account.current() || lock.current) return;
     lock.current = true;
     dispatch({ type: "begin" });
@@ -528,7 +593,7 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
       if (account.current()) dispatch({ type: "end" });
     }
   }
-  function decide(allow) {
+  function decide(allow: boolean) {
     if (!ask || (allow && !ask.usable)) return;
     run(async () => {
       try {
@@ -542,7 +607,7 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
       dispatch({ type: "decided", allow, app: ask.app });
     });
   }
-  function upgrade(repo) {
+  function upgrade(repo: string) {
     run(async () => {
       say("Review the additional profile lookup in Vault. Your token stays saved.");
       const result = await setup(account, "extend_profile", { repo });
@@ -551,14 +616,14 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
       dispatch({ type: "profile" });
     });
   }
-  function revoke(repo, app) {
+  function revoke(repo: string, app: string) {
     run(async () => {
       await account.call("revoke", { repo, app });
       await account.changed();
       say("Removed this permission for @" + app + ". Other grants may still provide access.");
     });
   }
-  function disconnect(repo) {
+  function disconnect(repo: string) {
     dispatch({
       type: "review",
       review: {
@@ -570,7 +635,7 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
       },
     });
   }
-  function saveToken(repo, write) {
+  function saveToken(repo: string, write: boolean) {
     run(async () => {
       say("Enter your fine-grained token only in Vault.");
       const result = await setup(account, "connect", { repo, write });
@@ -580,7 +645,7 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
       window.scrollTo(0, 0);
     });
   }
-  function connect(repo, write, replacing) {
+  function connect(repo: string, write: boolean, replacing: boolean) {
     if (replacing)
       dispatch({
         type: "review",
@@ -682,7 +747,9 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
   );
 }
 
-function Header({ account, connected, children }) {
+function Header({ account, connected, children }: {
+  account: Account | null; connected?: boolean; children?: ReactNode;
+}) {
   return h(
     "header",
     null,
@@ -703,7 +770,7 @@ function App() {
   const { account, connections, error } = state;
   // An approval URL belongs to the first signed-in user. Reconnecting
   // the live query must never submit a completed request for review again.
-  const [owner, bind] = useReducer((current, user) => current ?? user, null);
+  const [owner, bind] = useReducer((current: string | null, user: string) => current ?? user, null);
   const [consumed, consume] = useReducer(() => true, false);
   useLayoutEffect(() => {
     if (account && !owner) bind(account.user);
@@ -737,4 +804,6 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("app")).render(h(App));
+const container = document.getElementById("app");
+if (!container) throw Error("Missing GitHub app container.");
+createRoot(container).render(h(App));

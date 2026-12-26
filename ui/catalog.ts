@@ -1,3 +1,7 @@
+import type { Methods } from "@psibase/github";
+import type { ClientPluginState, LiveItem } from "@psibase/common-lib";
+import type { CatalogData, Catalog, Account, Method, Args } from "./contracts.js";
+
 // The owner settings command recovers a Vault binding if Home was closed
 // during setup. After that, one prepared live query supplies the catalog
 // to every React consumer, never a timer or one request per component.
@@ -5,23 +9,23 @@ import { useSyncExternalStore } from "./react.mjs";
 import { clientPlugin } from "/common/common-lib.js";
 import { query } from "./live-query.mjs";
 
-const plugin = clientPlugin();
-const signedOut = { account: null, connections: null };
-const listeners = new Set();
-let snapshot = signedOut,
-  stopState,
+const plugin = clientPlugin<Methods>();
+const signedOut: Catalog = { account: null, connections: null };
+const listeners = new Set<() => void>();
+let snapshot: Catalog = signedOut,
+  stopState: (() => void) | undefined,
   next = 0;
 
-function publish(value) {
+function publish(value: Catalog) {
   snapshot = value;
   for (const notify of listeners) notify();
 }
 
-function signedIn(state) {
+function signedIn(state: ClientPluginState) {
   return state.status === "live" && state.service === "github" && !!state.user;
 }
 
-function readConnections(data, user) {
+function readConnections(data: Pick<CatalogData, "connections" | "user">, user: string) {
   if (data?.user !== user || !Array.isArray(data.connections)) throw Error();
   for (const row of data.connections) {
     if (
@@ -40,17 +44,17 @@ function readConnections(data, user) {
   return data.connections;
 }
 
-function open(state, retry = false) {
+function open(state: ClientPluginState, retry = false) {
   const before = snapshot.account;
   const { user, session } = state;
   if (!retry && signedIn(state) && before?.user === user && before.session === session) return;
   before?.close();
   if (!signedIn(state)) return publish(signedOut);
 
-  let stop,
+  let stop: (() => void) | undefined,
     revision = 0;
   const lifetime = new AbortController();
-  const account = {
+  const account: Account = {
     id: ++next,
     user,
     session,
@@ -70,11 +74,11 @@ function open(state, retry = false) {
         s.session === session
       );
     },
-    async call(method, args = {}) {
+    async call<K extends Method>(method: K, ...args: Args<K>) {
       if (!account.current()) throw Error();
-      const result = await plugin.callAs(user, method, args);
+      const result = await plugin.callAs(user, method, ...args);
       if (!account.current()) throw Error();
-      return result && JSON.parse(result);
+      return typeof result === "string" && result.length ? JSON.parse(result) : undefined;
     },
     // Older local preview fixtures have no live transport. Refresh them
     // only when a command actually changes the catalog.
@@ -102,7 +106,7 @@ function open(state, retry = false) {
     )
       publish({ account, connections, generation: result.generation });
   }
-  function item(event) {
+  function item(event: LiveItem) {
     if (!account.current()) return;
     try {
       const answer = query.read(event.answer);
@@ -125,7 +129,7 @@ function open(state, retry = false) {
     .catch(failed);
 }
 
-function subscribe(notify) {
+function subscribe(notify: () => void) {
   listeners.add(notify);
   if (listeners.size === 1) stopState = plugin.onState((s) => open(s));
   return () => {

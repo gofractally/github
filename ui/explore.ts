@@ -1,24 +1,26 @@
+import type { Branch, Call, GitBlob, PathEntry, Read, Reads, Repo, Source, TreeEntry } from "./contracts.js";
 import { cloneDialog } from "./clone.js";
 // Repository data stays in this view's memory, never in URLs or navigation state.
 // The plugin accepts typed reads and selects the saved connection itself.
-const el = (tag, text, cls) => {
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string | number | null, cls?: string) => {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
+  if (text != null) node.textContent = String(text);
   return node;
 };
-const box = (...items) => {
+const box = (...items: Node[]) => {
   const node = el("div");
   node.append(...items.filter(Boolean));
   return node;
 };
-function action(label, fn, cls) {
+function action(label: string, fn: (button: HTMLButtonElement) => void, cls?: string) {
   const b = el("button", label, cls);
   b.type = "button";
-  b.onclick = fn;
+  b.onclick = () => fn(b);
   return b;
 }
-function icon(key) {
+type Icon = "folder" | "file" | "repo" | "org" | "branch" | "history" | "person" | "refresh";
+function icon(key: Icon) {
   const paths = {
     folder: "M2 5h8l2 2h10v13H2z",
     file: "M5 3h9l5 5v13H5z M14 3v6h5 M9 13h6 M9 17h4",
@@ -39,13 +41,14 @@ function icon(key) {
   svg.append(p);
   return svg;
 }
-const size = (n) =>
-  Number.isFinite(n)
+const size = (n?: number) =>
+  n != null && Number.isFinite(n)
     ? n < 1024
       ? n + " B"
       : (n / 1024).toFixed(1) + " KB"
     : "";
-function date(value) {
+function date(value?: string) {
+  if (!value) return "";
   const d = new Date(value);
   return value && Number.isFinite(+d)
     ? d.toLocaleDateString(undefined, {
@@ -55,7 +58,7 @@ function date(value) {
       })
     : "";
 }
-function dropdown(name, options, value, fn) {
+function dropdown(name: string, options: [string, string][], value: string, fn: (selection: string) => void) {
   const s = el("select");
   s.setAttribute("aria-label", name);
   for (const [v, t] of options) s.add(new Option(t, v));
@@ -63,13 +66,14 @@ function dropdown(name, options, value, fn) {
   s.onchange = () => fn(s.value);
   return s;
 }
-const badge = (text) => el("span", text, "badge");
-const oid = (x) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x);
-const firstLine = (value) =>
+const badge = (text: string | number) => el("span", text, "badge");
+const oid = (x: unknown) => typeof x === "string" && /^[a-f0-9]{40}$/.test(x);
+const firstLine = (value: string) =>
   String(value || "")
     .split("\n", 1)[0]
     .slice(0, 260);
-function status(code) {
+function status(error: unknown) {
+  const code = typeof error === "object" && error && "code" in error ? error.code : undefined;
   if (code === 401)
     return "GitHub rejected this token. Check its expiration or replace it under Manage access.";
   if (code === 403 || code === 429)
@@ -81,9 +85,10 @@ function status(code) {
 }
 // Render a safe subset of Markdown. All content is text, including HTML,
 // remote badges, image URLs and embedded markup. Never follow a repo link.
-function markdown(text) {
+function markdown(text: string) {
   const doc = el("div", "", "markdown");
-  let fence, list;
+  let fence: HTMLPreElement | null = null;
+  let list: HTMLUListElement | HTMLOListElement | null = null;
   for (const line of text.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) {
       if (fence) fence = null;
@@ -106,7 +111,7 @@ function markdown(text) {
     const bullet = /^\s*([-+*]|\d+\.)\s+(.*)/.exec(line);
     const node = el(
       heading
-        ? "h" + Math.min(heading[1].length + 1, 6)
+        ? (["h2", "h3", "h4", "h5", "h6", "h6"] as const)[heading[1].length - 1]
         : bullet
           ? "li"
           : line.startsWith("> ")
@@ -125,7 +130,7 @@ function markdown(text) {
     }
     if (bullet) {
       const type = /\d/.test(bullet[1]) ? "ol" : "ul";
-      if (list?.localName !== type) {
+      if (!list || list.localName !== type) {
         list = el(type);
         doc.append(list);
       }
@@ -137,7 +142,7 @@ function markdown(text) {
   }
   return doc;
 }
-function fileBody(item, data) {
+function fileBody(item: TreeEntry, data: GitBlob) {
   if (data.encoding !== "base64" || typeof data.content !== "string")
     throw Error();
   const raw = atob(data.content);
@@ -178,7 +183,7 @@ function fileBody(item, data) {
   return panel;
 }
 
-export function explorer(root, connections, call, upgrade) {
+export function explorer(root: HTMLElement, connections: Source[], call: Call, upgrade: (repo: string) => void) {
   const shell = el("div", "", "workspace"),
     left = el("aside"),
     main = el("div", "", "workbench");
@@ -196,21 +201,21 @@ export function explorer(root, connections, call, upgrade) {
     order = "updated",
     generation = 0,
     next = 1,
-    loading = null,
+    loading: symbol | null = null,
     profileRevision = 0,
     problem = "";
-  const entries = new Map();
+  const entries = new Map<string, Repo>();
   for (const c of connections)
     if (c.repo !== "*") entries.set(c.repo, { full_name: c.repo });
   function live() {
     return shell.isConnected;
   }
-  function fail(target, error, retry) {
+  function fail(target: HTMLElement, error: unknown, retry: () => void) {
     const line = el("div", "", "issue");
-    line.append(el("p", status(error?.code)), action("Retry", retry));
+    line.append(el("p", status(error)), action("Retry", retry));
     target.replaceChildren(line);
   }
-  async function read(repo, op) {
+  async function read<K extends keyof Reads>(repo: string, op: Read<K>): Promise<Reads[K][1]> {
     if (!live()) throw Error();
     const r = await call("browse", { repo, operation: JSON.stringify(op) });
     if (!live() || r.status !== 200)
@@ -277,7 +282,7 @@ export function explorer(root, connections, call, upgrade) {
     }
   }
   function groupList() {
-    const map = new Map();
+    const map = new Map<string, {count: number; org: boolean}>();
     for (const repo of entries.values()) {
       const user = repo.full_name.split("/")[0];
       const g = map.get(user) || { count: 0, org: false };
@@ -285,7 +290,7 @@ export function explorer(root, connections, call, upgrade) {
       g.org ||= !!repo.organization;
       map.set(user, g);
     }
-    const choose = (key, name, n, symbol) => {
+    const choose = (key: string, name: string, n: number, symbol: Icon) => {
       const b = action(
         "",
         () => {
@@ -301,11 +306,11 @@ export function explorer(root, connections, call, upgrade) {
     groups.replaceChildren();
     choose("", "All repositories", entries.size, "repo");
     for (const org of [true, false]) {
-      const keys = [...map.keys()].filter((k) => map.get(k).org === org).sort();
+      const keys = [...map].filter(([, group]) => group.org === org).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
       if (!keys.length) continue;
       groups.append(el("h3", org ? "Organizations" : "Owners"));
-      for (const key of keys)
-        choose(key, key, map.get(key).count, org ? "org" : "person");
+      for (const [key, group] of keys)
+        choose(key, key, group.count, org ? "org" : "person");
     }
   }
   async function fetchPage() {
@@ -328,7 +333,7 @@ export function explorer(root, connections, call, upgrade) {
       next = page.length === 100 ? next + 1 : 0;
     } catch (e) {
       if (loading !== request) return;
-      problem = status(e.code);
+      problem = status(e);
     }
     loading = null;
     if (!live()) return;
@@ -336,8 +341,8 @@ export function explorer(root, connections, call, upgrade) {
     if (!detail) paint();
   }
   let detail = false,
-    results,
-    count;
+    results: HTMLDivElement,
+    count: HTMLSpanElement;
   function library() {
     generation++;
     detail = false;
@@ -419,8 +424,8 @@ export function explorer(root, connections, call, upgrade) {
           s?.toLowerCase().includes(match),
         ),
     );
-    count.textContent = items.length;
-    const recent = (r) => Date.parse(r.pushed_at) || 0;
+    count.textContent = String(items.length);
+    const recent = (r: Repo) => Date.parse(r.pushed_at ?? "") || 0;
     items.sort(
       (a, b) =>
         (order === "updated"
@@ -449,7 +454,7 @@ export function explorer(root, connections, call, upgrade) {
         lang.dataset.language = repo.language;
         stats.append(lang);
       }
-      if (Number.isInteger(repo.stargazers_count))
+      if (repo.stargazers_count != null && Number.isInteger(repo.stargazers_count))
         stats.append(el("span", "☆ " + repo.stargazers_count.toLocaleString()));
       if (repo.pushed_at)
         stats.append(el("span", "Updated " + date(repo.pushed_at)));
@@ -477,12 +482,12 @@ export function explorer(root, connections, call, upgrade) {
         fetchPage,
         "more",
       );
-      more.disabled = loading;
+      more.disabled = !!loading;
       results.append(more);
     }
   }
-  let active;
-  async function openRepo(repo) {
+  let active: Repo | undefined;
+  async function openRepo(repo: Repo) {
     detail = true;
     active = repo;
     const id = ++generation;
@@ -495,7 +500,7 @@ export function explorer(root, connections, call, upgrade) {
     main.replaceChildren(header, body);
     main.scrollIntoView({ block: "nearest" });
     try {
-      const branches = [];
+      const branches: Branch[] = [];
       let page = 1,
         more = true;
       async function getBranches() {
@@ -527,21 +532,23 @@ export function explorer(root, connections, call, upgrade) {
           ]),
           current.name,
           (v) => {
-            current = branches.find((b) => b.name === v);
+            const next = branches.find((b) => b.name === v);
+            if (!next) return;
+            current = next;
             commit(current.commit.sha);
           },
         );
         controls.replaceChildren(icon("branch"), picker);
         if (more)
           controls.append(
-            action("More branches", async (e) => {
-              e.target.disabled = true;
+            action("More branches", async (button) => {
+              button.disabled = true;
               try {
                 await getBranches();
                 tools();
               } catch {
-                e.target.textContent = "Retry branches";
-                e.target.disabled = false;
+                button.textContent = "Retry branches";
+                button.disabled = false;
               }
             }),
           );
@@ -560,7 +567,7 @@ export function explorer(root, connections, call, upgrade) {
       let sequence = 0;
       // Serial numbers also invalidate slower responses from a previous
       // branch or folder. Every path component carries its tree object ID.
-      function task(message, fn) {
+      function task(message: string, fn: (fresh: () => boolean) => Promise<void>) {
         const serial = ++sequence;
         const fresh = () => onPage() && serial === sequence;
         body.replaceChildren(el("p", message, "notice"));
@@ -568,7 +575,7 @@ export function explorer(root, connections, call, upgrade) {
           if (fresh()) fail(body, e, () => task(message, fn));
         });
       }
-      function log(n) {
+      function log(n: number) {
         task("Loading history…", async (fresh) => {
           const commits = await read(name, {
             op: "history",
@@ -603,13 +610,13 @@ export function explorer(root, connections, call, upgrade) {
             body.append(action("Older", () => log(n + 1)));
         });
       }
-      function commit(sha) {
+      function commit(sha: string) {
         task("Opening commit…", async (fresh) => {
           const head = await read(name, { op: "commit", sha });
           if (!fresh()) return;
           if (!oid(head.tree?.sha)) throw Error();
           const root = [{ path: name.split("/")[1], sha: head.tree.sha }];
-          function crumbs(path, file) {
+          function crumbs(path: PathEntry[], file?: TreeEntry) {
             const trail = el("div", "", "toolbar crumbs");
             for (const [i, part] of path.entries()) {
               if (i) trail.append("/");
@@ -620,11 +627,11 @@ export function explorer(root, connections, call, upgrade) {
             if (file) trail.append("/", el("strong", file.path));
             return trail;
           }
-          function folder(path) {
+          function folder(path: PathEntry[]) {
             task("Reading folder…", async (valid) => {
               const data = await read(name, {
                 op: "tree",
-                sha: path.at(-1).sha,
+                sha: path[path.length - 1].sha,
                 recursive: false,
               });
               if (!valid()) return;
@@ -653,7 +660,7 @@ export function explorer(root, connections, call, upgrade) {
               );
               nodes.sort(
                 (a, b) =>
-                  (b.type === "tree") - (a.type === "tree") ||
+                  Number(b.type === "tree") - Number(a.type === "tree") ||
                   a.path.localeCompare(b.path),
               );
               for (const item of nodes) {
@@ -702,10 +709,10 @@ export function explorer(root, connections, call, upgrade) {
               }
             });
           }
-          function file(path, item) {
+          function file(path: PathEntry[], item: TreeEntry) {
             task("Opening file…", async (valid) => {
               const top = crumbs(path, item);
-              if (item.size > 1024 * 1024) {
+              if (item.size != null && item.size > 1024 * 1024) {
                 body.replaceChildren(
                   top,
                   el("p", "Files larger than 1 MiB are not previewed here."),

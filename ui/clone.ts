@@ -1,3 +1,7 @@
+import type { Repository } from "./git.mjs";
+import type { Request, Result, Operation } from "./git-exchange.mjs";
+import type { FetchRequest } from "./github-full.mjs";
+import type { Call, Branch } from "./contracts.js";
 import { dock } from "/common/common-lib.js";
 import { fetchHistory } from "./github-full.mjs";
 import { githubOperation } from "./github-vault.mjs";
@@ -6,11 +10,11 @@ import { pushGit } from "./git-exchange.mjs";
 
 // Attach inside the account-bound explorer. Changing the active account
 // removes the dialog and makes every subsequent plugin call fail closed.
-export function cloneDialog(container, call, repo, selected) {
+export function cloneDialog(container: HTMLElement, call: Call, repo: string, selected: Branch) {
   const dialog = document.createElement("dialog");
   dialog.className = "clone";
   dialog.setAttribute("aria-labelledby", "clone-heading");
-  const node = (tag, text) => {
+  const node = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) => {
     const e = document.createElement(tag);
     if (text) e.textContent = text;
     return e;
@@ -36,10 +40,11 @@ export function cloneDialog(container, call, repo, selected) {
   input.autocomplete = "off";
   label.append(input);
   const path = node("p");
-  input.oninput = () => {
+  const showPath = () => {
     path.textContent = "Local copy · github/" + input.value;
   };
-  input.oninput();
+  input.oninput = showPath;
+  showPath();
   const message = node("div");
   message.setAttribute("role", "status");
   const actions = node("div");
@@ -54,8 +59,10 @@ export function cloneDialog(container, call, repo, selected) {
   container.append(dialog);
   const stop = new AbortController();
   let saving = false,
-    local;
-  const git = (q) => call("git_repo", { request: JSON.stringify(q) });
+    local: Repository | undefined;
+  // The GitHub plugin forwards this JSON unchanged to Git's repository method.
+  const git = async <K extends Operation>(q: Request<K>): Promise<Result<K>> =>
+    (await call("git_repo", { request: JSON.stringify(q) })) as Result<K>;
   const finish = () => {
     stop.abort();
     dialog.close();
@@ -82,7 +89,7 @@ export function cloneDialog(container, call, repo, selected) {
     }
   };
   const credential = {
-    async request({ repo: source, path, method, body, signal }) {
+    async request({ repo: source, path, method, body, signal }: FetchRequest) {
       signal.throwIfAborted();
       if (source !== repo || method !== "GET" || body !== undefined)
         throw Error();
@@ -111,7 +118,7 @@ export function cloneDialog(container, call, repo, selected) {
     access.hidden = true;
     try {
       if (!local) {
-        const progress = (s) => {
+        const progress = (s: string) => {
           message.textContent = s;
         };
         message.textContent = "Checking branch history…";
@@ -134,7 +141,7 @@ export function cloneDialog(container, call, repo, selected) {
       }
       stop.signal.throwIfAborted();
     } catch (e) {
-      message.textContent = e.message || "Unable to verify the Git objects.";
+      message.textContent = (e instanceof Error && e.message) || "Unable to verify the Git objects.";
       submit.disabled = input.disabled = false;
       return;
     }

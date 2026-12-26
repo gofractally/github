@@ -1,8 +1,9 @@
 {
   "name": "Github",
-  "entry": "ui/app.js",
+  "entry": "ui/app.ts",
   "selfHost": {
     "format": 1,
     "app": "github"
-  }
+  },
+  "typescript": "strict"
 }
