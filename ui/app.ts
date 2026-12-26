@@ -44,6 +44,9 @@ type Action =
 type Upgrade = (repo: string) => void;
 type Command = () => void;
 
+// Home supplies the app and Psibase identity. Keep repository navigation
+// and the linked GitHub profile in the app, including when embedded.
+const standalone = window.top === window;
 const request = new URLSearchParams(location.search).get("request") ?? "";
 const scope = (write: boolean) => (write ? "Fetch and push" : "Fetch only");
 const scopeName = (repo: string) => (repo === "*" ? "all repositories this token can access" : repo);
@@ -156,7 +159,7 @@ function UnavailableRequest({ retry, dismiss }: {retry: Command; dismiss: Comman
   return h(
     "section",
     { id: "approval", "aria-labelledby": "request-error" },
-    h("h2", { id: "request-error", role: "alert" }, "Couldn’t confirm this access request"),
+    h(standalone ? "h2" : "h1", { id: "request-error", role: "alert" }, "Couldn’t confirm this access request"),
     h(
       "p",
       null,
@@ -246,7 +249,7 @@ function AccessRequest({ ask: r, decide, upgrade }: {
     "section",
     { id: "approval" },
     h("span", { className: "tag" }, "Access request"),
-    h("h2", { id: "question" }, question),
+    h(standalone ? "h2" : "h1", { id: "question" }, question),
     h("p", { id: "permission-source" }, source),
     h("p", { id: "scope" }, permission),
     !identity &&
@@ -338,7 +341,7 @@ function ConnectionForm({ state, rows, ask, dispatch, connect }: {
   return h(
     "section",
     { id: "connection" },
-    h("h2", { id: "heading" }, rows.length ? "Add or replace a connection" : "Connect GitHub"),
+    h(standalone || rows.length || ask ? "h2" : "h1", { id: "heading" }, rows.length ? "Add or replace a connection" : "Connect GitHub"),
     h("p", null, "Save one token in Vault, then choose which repositories each app may use."),
     h(
       "div",
@@ -689,7 +692,7 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
     null,
     h(
       Header,
-      { account, connected },
+      { account, connected, showing },
       !pending &&
         connected &&
         h(
@@ -747,12 +750,21 @@ function Session({ account, connections: rows, generation, acceptRequest, consum
   );
 }
 
-function Header({ account, connected, children }: {
-  account: Account | null; connected?: boolean; children?: ReactNode;
+function Header({ account, connected, showing, children }: {
+  account: Account | null; connected?: boolean; showing?: boolean; children?: ReactNode;
 }) {
+  if (!standalone) {
+    if (!children) return null;
+    return h(
+      "div",
+      { className: "view-actions" },
+      h("h1", null, showing ? "Repositories" : "Repository access"),
+      children,
+    );
+  }
   return h(
     "header",
-    null,
+    { "data-dock-hide": "" },
     h("img", { src: "./icon.svg", width: 48, height: 48, alt: "" }),
     h(
       "div",
@@ -800,7 +812,7 @@ function App() {
             error && h("button", { onClick: account.retry }, "Retry"),
           ),
         ),
-    h("footer", null, "Independent GitHub client for Psibase"),
+    standalone && h("footer", null, "Independent GitHub client for Psibase"),
   );
 }
 
