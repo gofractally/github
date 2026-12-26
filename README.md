@@ -2,6 +2,12 @@
 
 The `github` app owns GitHub.com credentials. Its view lets you connect repositories in Vault, inspect branches and manage access. Its client plugin implements a closed set of Git operations usable from other installed applications even when the GitHub page is closed. No service, companion process or local token file is required.
 
+## Run this checkout’s tests
+
+In a version of PsiDE with the **Tests** view, choose **Open from GitHub** and enter **gofractally/github**. On Mac, choose **Clone with Git**. From the editor, open **Tests**, select this checkout under **Workspace** and choose **Run all**. Choose **Discover** to run an individual suite or case. PsiDE reads [the test manifest](tests/pside.json) and the tests from this checkout. No example bundle or deployment is required.
+
+The 20 cases use local GitHub and credential fixtures. The tests do not require GitHub credentials or a running Vault.
+
 ## Connect once
 
 Choose **All repositories this token can access** or **One repository only**. To limit the connection to one repository, enter its GitHub URL or `owner/repository`. Select **Fetch only** or **Fetch and push**, then **Add token in Vault**. Review the request and paste your fine-grained token only in Vault. The connection cannot expand the permissions GitHub gave the token.
