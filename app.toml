@@ -1,0 +1,19 @@
+account = "github"
+
+[plugin]
+
+[pages]
+entry = "ui/app.ts"
+
+[pages.policy]
+script-src = "'self' 'wasm-unsafe-eval'"
+style-src = "'self'"
+img-src = "'self' data: https://avatars.githubusercontent.com/u/"
+frame-src = "'self' supervisor.{{root}} vault.{{root}}"
+form-action = "'none'"
+worker-src = "'self'"
+
+[dependencies]
+"git" = "Save a selected branch as a new local Git repository after approval."
+"vault" = "Protect repository tokens and authorize scoped GitHub requests."
+"home" = "Identify requesting apps and display permission requests."
