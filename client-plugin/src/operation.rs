@@ -215,6 +215,42 @@ fn page(n: u32) -> Result<u32> {
 pub(super) fn request(repo: &str, write: bool, operation: &str) -> Result<Value> {
     ensure(operation.len() <= 12 * 1024 * 1024)?;
     let op: Operation = serde_json::from_str(operation).map_err(|_| invalid())?;
+    build(repo, write, op, 30)
+}
+
+pub(super) fn binary_oid(text: &str) -> Result<[u8; 20]> {
+    oid(text)?;
+    let mut bytes = [0u8; 20];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| invalid())?;
+    }
+    Ok(bytes)
+}
+
+pub(super) fn listing(repo: &str, page: u32) -> Result<Value> {
+    let op = if repo == ALL {
+        Operation::Repositories { page }
+    } else {
+        Operation::Branches { page }
+    };
+    build(repo, false, op, 30)
+}
+
+pub(super) fn preview(repo: &str, sha: Option<[u8; 20]>) -> Result<Value> {
+    let op = match sha {
+        None => Operation::Branches { page: 1 },
+        Some(id) => {
+            let mut sha = String::with_capacity(40);
+            for byte in id {
+                write!(sha, "{byte:02x}").unwrap();
+            }
+            Operation::History { sha, page: 1 }
+        }
+    };
+    build(repo, false, op, 5)
+}
+
+fn build(repo: &str, write: bool, op: Operation, history_limit: u32) -> Result<Value> {
     use Operation::*;
     let base = if repo == ALL {
         ensure(matches!(op, Repositories { .. }))?;
@@ -235,7 +271,7 @@ pub(super) fn request(repo: &str, write: bool, operation: &str) -> Result<Value>
         Branch { branch } => get(format!("/branches/{}", branch_name(&branch, true)?)),
         Ref { branch } => get(format!("/git/ref/heads/{}", branch_name(&branch, false)?)),
         History { sha, page: n } => get(format!(
-            "/commits?sha={}&per_page=30&page={}",
+            "/commits?sha={}&per_page={history_limit}&page={}",
             oid(&sha)?,
             page(n)?
         )),

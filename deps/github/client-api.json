@@ -108,6 +108,86 @@
     },
     {
       "interface": "github",
+      "name": "request_repository",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "Vec<u8>",
+      "description": "Request a repository read grant, never write, discovery or identity access."
+    },
+    {
+      "interface": "github",
+      "name": "repository_access",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        }
+      ],
+      "result": "RepoAccess",
+      "description": "Check the caller's read grant for one repository."
+    },
+    {
+      "interface": "github",
+      "name": "poll_repository",
+      "args": [
+        {
+          "name": "id",
+          "type": "Vec<u8>"
+        }
+      ],
+      "result": "RepoAccess",
+      "description": "Collect a repository decision. Identity and account-wide requests are excluded."
+    },
+    {
+      "interface": "github",
+      "name": "repository_branches",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "grant",
+          "type": "Vec<u8>"
+        },
+        {
+          "name": "job",
+          "type": "Vec<u8>"
+        }
+      ],
+      "result": "Vec<BranchTip>",
+      "description": "The first 100 branch names and object IDs. Read only."
+    },
+    {
+      "interface": "github",
+      "name": "recent_commits",
+      "args": [
+        {
+          "name": "repo",
+          "type": "String"
+        },
+        {
+          "name": "grant",
+          "type": "Vec<u8>"
+        },
+        {
+          "name": "job",
+          "type": "Vec<u8>"
+        },
+        {
+          "name": "sha",
+          "type": "Vec<u8>"
+        }
+      ],
+      "result": "Vec<CommitSummary>",
+      "description": "Up to five subjects starting at the supplied commit. Read only."
+    },
+    {
+      "interface": "github",
       "name": "browse",
       "args": [
         {
@@ -276,8 +356,20 @@
   ],
   "types": [
     {
+      "name": "BranchTip",
+      "signature": "{ name: String, sha: Vec<u8> }"
+    },
+    {
+      "name": "CommitSummary",
+      "signature": "{ sha: Vec<u8>, summary: String }"
+    },
+    {
       "name": "Live",
       "signature": "{ block: u32, pending: bool, followed: bool, answer: Vec<u8> }"
+    },
+    {
+      "name": "RepoAccess",
+      "signature": "{ grant: Option<Vec<u8>>, pending: bool, declined: bool }"
     }
   ]
 }

@@ -2,7 +2,9 @@
 //! receive access to Git operations on approved repositories, never a token.
 pub mod live;
 mod operation;
-use github_client_api::{api, api_dispatch, ApiHandler, SERVICE};
+use github_client_api::{
+    api, api_dispatch, ApiHandler, BranchTip, CommitSummary, RepoAccess, SERVICE,
+};
 use operation::{policy, scope, slot, ALL};
 use psibase_client_plugin::{self as pcp, envelope, host, kind, table, Error, Result, Table};
 use psio::{JsonText, PsszPack, PsszUnpack, ToPsszSchema};
@@ -284,11 +286,11 @@ async fn ready(c: &Connection) -> Result<Value> {
         Ok(json!({"ready":false,"state":state}))
     }
 }
-async fn status(repo: &str, app: &str) -> Result<String> {
+async fn status(repo: &str, app: &str) -> Result<Value> {
     let catalog = read().await?;
     let Some((c, g)) = catalog.access(repo, app) else {
         // Do not let applications enumerate even the existence of unshared connections.
-        return Ok(json!({"ready":false,"state":"missing"}).to_string());
+        return Ok(json!({"ready":false,"state":"missing"}));
     };
     let mut result = ready(c).await?;
     if result["ready"] == true {
@@ -296,7 +298,43 @@ async fn status(repo: &str, app: &str) -> Result<String> {
         result["grant"] = json!(g.id);
         result["write"] = json!(g.write);
     }
-    Ok(result.to_string())
+    Ok(result)
+}
+
+// The provider's existing approval catalog, request URL and host credential
+// API use lower-case text handles. They never cross the repository preview API.
+fn handle(id: &str) -> Result<[u8; 16]> {
+    check(valid(id))?;
+    Ok(u128::from_str_radix(id, 16)
+        .map_err(|_| refused())?
+        .to_be_bytes())
+}
+fn handle_text(id: [u8; 16]) -> String {
+    format!("{:032x}", u128::from_be_bytes(id))
+}
+fn read_access(status: Value) -> Result<RepoAccess> {
+    let mut access = RepoAccess::default();
+    if status["ready"] == true {
+        let grant = status["grant"].as_str().ok_or_else(refused)?;
+        access.grant = Some(handle(grant)?);
+    }
+    Ok(access)
+}
+
+// A decision is consumed exactly once, by the original requester. The typed
+// API cannot consume an identity or discovery decision intended for poll().
+fn take_decision(id: &str, app: &str, repository_only: bool) -> Result<Ask> {
+    requests(|q| {
+        let a = q
+            .get(id)
+            .filter(|a| a.app == app && (!repository_only || (!a.repo.is_empty() && a.repo != ALL)))
+            .ok_or_else(refused)?
+            .clone();
+        if a.answer.is_some() {
+            q.remove(id);
+        }
+        Ok(a)
+    })
 }
 fn response(mut v: Value) -> Result<String> {
     let status = v["status"]
@@ -340,19 +378,98 @@ fn discovery(mut result: Value) -> Result<Value> {
     Ok(result)
 }
 
-async fn send(c: &Connection, repo: &str, write: bool, job: &str, op: &str) -> Result<String> {
-    check(valid(job) && (!write || c.write))?;
+// Both interfaces apply the same grant and version checks before handing
+// a result to the caller. Only Vault receives the HTTP command.
+async fn delegated(
+    repo: &str,
+    grant: &str,
+    job: &str,
+    build: impl FnOnce(bool) -> Result<Value>,
+) -> Result<Value> {
+    let app = app()?;
+    let before = read().await?;
+    let (c, g) = before.access(repo, &app).ok_or_else(refused)?;
+    check(g.id == grant && valid(job) && (!g.write || c.write))?;
     check(c.repo == ALL || c.repo == repo)?;
-    let mut req = operation::request(repo, write, op)?;
+    let mut req = build(g.write)?;
     req["version"] = json!(c.version);
     req["job"] = json!(job);
-    let result = credential(&c.repo, req).await?;
-    response(if repo == ALL {
-        discovery(result)?
-    } else {
-        result
-    })
+    let reply = credential(&c.repo, req).await?;
+    check(
+        read()
+            .await?
+            .access(repo, &app)
+            .is_some_and(|(now, active)| {
+                now.repo == c.repo && now.version == c.version && active == g
+            }),
+    )?;
+    Ok(reply)
 }
+
+// Parse just the allowed fields at the REST boundary. Never expose URLs,
+// account records, headers, error bodies or full commit messages.
+fn rows<T: serde::de::DeserializeOwned>(v: Value, limit: usize) -> Result<Vec<T>> {
+    check(v["status"] == 200)?;
+    let rows: Vec<T> =
+        serde_json::from_str(v["body"].as_str().ok_or_else(refused)?).map_err(|_| refused())?;
+    check(rows.len() <= limit)?;
+    Ok(rows)
+}
+fn branch_tips(v: Value) -> Result<Vec<BranchTip>> {
+    #[derive(serde::Deserialize)]
+    struct Tip {
+        sha: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Branch {
+        name: String,
+        commit: Tip,
+    }
+    rows::<Branch>(v, 100)?
+        .into_iter()
+        .map(|row| {
+            check(
+                !row.name.is_empty()
+                    && row.name.len() <= 1024
+                    && !row.name.chars().any(char::is_control),
+            )?;
+            Ok(BranchTip {
+                name: row.name,
+                sha: operation::binary_oid(&row.commit.sha)?,
+            })
+        })
+        .collect()
+}
+fn summaries(v: Value) -> Result<Vec<CommitSummary>> {
+    #[derive(serde::Deserialize)]
+    struct Details {
+        message: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Commit {
+        sha: String,
+        commit: Details,
+    }
+    rows::<Commit>(v, 5)?
+        .into_iter()
+        .map(|row| {
+            let summary = row
+                .commit
+                .message
+                .split(['\r', '\n'])
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(180)
+                .collect();
+            Ok(CommitSummary {
+                sha: operation::binary_oid(&row.sha)?,
+                summary,
+            })
+        })
+        .collect()
+}
+
 async fn revoke(repo: String, app: String) -> Result<()> {
     check(envelope::valid_app(&app))?;
     let repo = scope(&repo)?;
@@ -497,7 +614,7 @@ impl ApiHandler for Github {
         Ok(())
     }
     async fn status(&self, repo: String) -> Result<String> {
-        status(&scope(&repo)?, &app()?).await
+        Ok(status(&scope(&repo)?, &app()?).await?.to_string())
     }
     async fn access_revision(&self) -> Result<String> {
         live::access_revision().await
@@ -553,17 +670,7 @@ impl ApiHandler for Github {
     }
     async fn poll(&self, id: String) -> Result<String> {
         let app = app()?;
-        let ask = requests(|q| {
-            let a = q
-                .get(&id)
-                .filter(|a| a.app == app)
-                .ok_or_else(refused)?
-                .clone();
-            if a.answer.is_some() {
-                q.remove(&id);
-            }
-            Ok(a)
-        })?;
+        let ask = take_decision(&id, &app, false)?;
         match ask.answer {
             Some(true) if ask.repo.is_empty() => {
                 let catalog = read().await?;
@@ -571,7 +678,7 @@ impl ApiHandler for Github {
                 check(ready(c).await?["ready"] == true)?;
                 assertion(&ask, c)
             }
-            Some(true) => status(&ask.repo, &app).await,
+            Some(true) => Ok(status(&ask.repo, &app).await?.to_string()),
             Some(false) => Ok(json!({"ready":false,"state":"declined"}).to_string()),
             None => Ok(json!({"ready":false,"pending":true}).to_string()),
         }
@@ -587,22 +694,65 @@ impl ApiHandler for Github {
         operation: String,
     ) -> Result<String> {
         let repo = scope(&repo)?;
-        let app = app()?;
-        let before = read().await?;
-        let (c, g) = before.access(&repo, &app).ok_or_else(refused)?;
-        check(g.id == grant)?;
-        let reply = send(c, &repo, g.write, &job, &operation).await?;
-        // Replacing a connection, downgrading or revoking access invalidates
-        // in-flight replies too. Requests already sent can still take effect.
-        check(
-            read()
-                .await?
-                .access(&repo, &app)
-                .is_some_and(|(now, active)| {
-                    now.repo == c.repo && now.version == c.version && active == g
-                }),
-        )?;
-        Ok(reply)
+        let reply = delegated(&repo, &grant, &job, |write| {
+            operation::request(&repo, write, &operation)
+        })
+        .await?;
+        response(if repo == ALL {
+            discovery(reply)?
+        } else {
+            reply
+        })
+    }
+    async fn request_repository(&self, repo: String) -> Result<[u8; 16]> {
+        handle(&self.authorize(operation::repository(&repo)?, false).await?)
+    }
+    async fn repository_access(&self, repo: String) -> Result<RepoAccess> {
+        read_access(status(&operation::repository(&repo)?, &app()?).await?)
+    }
+    async fn poll_repository(&self, id: [u8; 16]) -> Result<RepoAccess> {
+        let caller = app()?;
+        let ask = take_decision(&handle_text(id), &caller, true)?;
+        match ask.answer {
+            Some(true) => read_access(status(&ask.repo, &caller).await?),
+            Some(false) => Ok(RepoAccess {
+                declined: true,
+                ..Default::default()
+            }),
+            None => Ok(RepoAccess {
+                pending: true,
+                ..Default::default()
+            }),
+        }
+    }
+    async fn repository_branches(
+        &self,
+        repo: String,
+        grant: [u8; 16],
+        job: [u8; 16],
+    ) -> Result<Vec<BranchTip>> {
+        let repo = operation::repository(&repo)?;
+        branch_tips(
+            delegated(&repo, &handle_text(grant), &handle_text(job), |_| {
+                operation::preview(&repo, None)
+            })
+            .await?,
+        )
+    }
+    async fn recent_commits(
+        &self,
+        repo: String,
+        grant: [u8; 16],
+        job: [u8; 16],
+        sha: [u8; 20],
+    ) -> Result<Vec<CommitSummary>> {
+        let repo = operation::repository(&repo)?;
+        summaries(
+            delegated(&repo, &handle_text(grant), &handle_text(job), |_| {
+                operation::preview(&repo, Some(sha))
+            })
+            .await?,
+        )
     }
     async fn cancel(&self, repo: String, job: String) -> Result<()> {
         let app = app()?;
@@ -878,19 +1028,16 @@ impl ApiHandler for Github {
         let catalog = read().await?;
         let repo = scope(&repo)?;
         let c = catalog.connection(&repo).ok_or_else(refused)?;
-        let op = if repo == ALL {
-            "repositories"
+        let mut req = operation::listing(&repo, page)?;
+        check(c.repo == ALL || c.repo == repo)?;
+        req["version"] = json!(c.version);
+        req["job"] = json!(random()?);
+        let reply = credential(&c.repo, req).await?;
+        let result = response(if repo == ALL {
+            discovery(reply)?
         } else {
-            "branches"
-        };
-        let result = send(
-            c,
-            &repo,
-            false,
-            &random()?,
-            &json!({"op":op,"page":page}).to_string(),
-        )
-        .await?;
+            reply
+        })?;
         check(
             read()
                 .await?

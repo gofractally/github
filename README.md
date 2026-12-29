@@ -6,7 +6,7 @@ The `github` app owns GitHub.com credentials. Its view lets you connect reposito
 
 Open the `gofractally/github` checkout in PsiDE and choose **Tests** → **Run all**. From the same folder, run `psidk test .` or list cases with `psidk test . --list`. Both runners use [tests/suite.json](tests/suite.json) and the sources in this checkout. No deployment is required.
 
-The 20 cases use local GitHub and credential fixtures. The tests do not require GitHub credentials or a running Vault.
+The 22 cases use local GitHub and credential fixtures. The tests do not require GitHub credentials or a running Vault.
 
 ## Connect once
 
@@ -41,6 +41,14 @@ A successful poll consumes the answer. Requests expire after five minutes. Signi
 ## Integration
 
 Declare `github` as a dependency and import [github-client-api](client-plugin/api/src/lib.rs) from your own client plugin. Guard methods called from the page to accept only your own view. The broker must identify the immediate sender and initiating app as the same installed application. Forward typed calls, never credentials.
+
+### Read-only commit previews
+
+A client such as Teams calls `repository_access(repo)`. If there is no grant, call `request_repository(repo)` on a user gesture. Render its 16-byte result as lowercase hexadecimal only for the approval URL. Pass the original bytes to `poll_repository(id)`. The authorized preview API carries 16-byte grant and job handles and 20-byte object IDs as binary PSSZ. Use `repository_branches` for up to 100 branch names and tips, then `recent_commits` for the five latest subjects at a selected tip. The [API reference](docs/api-reference.md) describes the record fields and permissions. Install the new GitHub provider before updating a dependent app.
+
+Run `node tests/preview-wire.mjs PATH_TO_PSIDE PATH_TO_GITHUB_RELEASE` to measure PSSZ request and result bytes against the compatibility methods with the same synthetic repository. This check requires the release’s compiled schema and the SDK’s codec. It excludes HTTP, Home envelopes and storage.
+
+### General repository access
 
 1. `provider().status(repo)` is silent. An unshared repository returns the same missing response as an unknown one.
 2. On an explicit user action, call `authorize(repo, write)`. The result is a random 32-hex-digit request id. Open `dock.open("github", "/?request=" + id)` from the caller. The GitHub plugin resolves the id to the authenticated caller, repository and scope. No account, scope or key is taken from the URL. Vault configuration requires GitHub to be the foreground app.

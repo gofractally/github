@@ -94,6 +94,61 @@ Run one supported GitHub operation with this app’s current grant. Replaced or 
 For repo "gofractally/git", pass operation as the JSON string {"op":"ref","branch":"main"}. For repo "*", use {"op":"repositories","page":1}.
 ```
 
+### request_repository
+
+`request_repository(repo: String) → Vec<u8>`
+
+Ask for read access to a single repository on behalf of the initiating app.
+
+- **repo**  A single GitHub owner/repository.
+
+**Returns**  A 16-byte request ID. Render it in lowercase hexadecimal only for the GitHub approval URL. Poll with the original bytes.
+
+### repository_access
+
+`repository_access(repo: String) → RepoAccess`
+
+Check the caller’s read access for a repository without prompting.
+
+- **repo**  A single GitHub owner/repository. The account-wide wildcard is invalid here.
+
+**Returns**  RepoAccess with an optional 16-byte grant, pending and declined. Only a present grant permits a read.
+
+### poll_repository
+
+`poll_repository(id: Vec<u8>) → RepoAccess`
+
+Collect the decision for a named repository. This method cannot consume identity or discovery requests.
+
+- **id**  The 16-byte ID returned by request_repository for this app and user.
+
+**Returns**  RepoAccess with an optional 16-byte grant, pending and declined. Only a present grant permits a read.
+
+### repository_branches
+
+`repository_branches(repo: String, grant: Vec<u8>, job: Vec<u8>) → Vec<BranchTip>`
+
+List the first page of branch tips. The provider rechecks the app’s grant when the response arrives.
+
+- **repo**  A single GitHub owner/repository. The account-wide wildcard is invalid here.
+- **grant**  The 16-byte grant from repository_access or poll_repository.
+- **job**  A fresh 16-byte job ID. Convert to lowercase hexadecimal for the separate cancel method.
+
+**Returns**  Up to 100 BranchTip records with name and a 20-byte sha.
+
+### recent_commits
+
+`recent_commits(repo: String, grant: Vec<u8>, job: Vec<u8>, sha: Vec<u8>) → Vec<CommitSummary>`
+
+Read up to five commit subjects starting at the requested revision.
+
+- **repo**  A single GitHub owner/repository. The account-wide wildcard is invalid here.
+- **grant**  The 16-byte grant from repository_access or poll_repository.
+- **job**  A fresh 16-byte job ID. Convert to lowercase hexadecimal for the separate cancel method.
+- **sha**  The 20-byte object ID from a branch tip.
+
+**Returns**  CommitSummary records with a 20-byte sha and the first line of the message, limited to 180 characters.
+
 ### cancel
 
 `cancel(repo: String, job: String)`

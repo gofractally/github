@@ -483,3 +483,108 @@ fn access_revision_tracks_only_the_callers_grants() {
     catalog.revoke(REPO, "pside");
     assert_eq!(snapshot(&catalog), empty);
 }
+
+#[test]
+fn typed_preview_is_read_only_single_repository_and_pinned() {
+    let id = operation::binary_oid(OID).unwrap();
+    let branches = operation::preview(REPO, None).unwrap();
+    assert_eq!(branches["method"], "GET");
+    assert_eq!(
+        branches["path"],
+        "/repos/team/tools/branches?per_page=100&page=1"
+    );
+    let commits = operation::preview(REPO, Some(id)).unwrap();
+    assert_eq!(commits["method"], "GET");
+    assert_eq!(
+        commits["path"],
+        format!("/repos/team/tools/commits?sha={OID}&per_page=5&page=1")
+    );
+    for invalid in [ALL, "team/tools#x", "else/../../user", ""] {
+        assert!(operation::preview(invalid, None).is_err());
+        assert!(operation::preview(invalid, Some(id)).is_err());
+    }
+    assert!(operation::binary_oid(&OID.to_ascii_uppercase()).is_err());
+}
+
+#[test]
+fn preview_returns_only_branch_names_and_commit_subjects() {
+    let response =
+        |body: Value| json!({"status":200, "headers":{"link":"hidden"}, "body": body.to_string()});
+    let expected = operation::binary_oid(OID).unwrap();
+    let branches = branch_tips(response(
+        json!([{"name":"main","commit":{"sha":OID, "url":"hidden"}}]),
+    ))
+    .unwrap();
+    assert_eq!(
+        branches,
+        [BranchTip {
+            name: "main".into(),
+            sha: expected
+        }]
+    );
+    let row = json!({"sha":OID, "commit":{"message":"Subject\r\nprivate body", "author":{"name":"hidden"}}});
+    let result = summaries(response(json!([row]))).unwrap();
+    assert_eq!(
+        result,
+        [CommitSummary {
+            sha: expected,
+            summary: "Subject".into()
+        }]
+    );
+    let large = json!({"sha":OID,"commit":{"message":"🌏".repeat(200)}});
+    let result = summaries(response(json!([large]))).unwrap();
+    assert_eq!(result[0].summary.chars().count(), 180);
+    assert!(summaries(response(json!(vec![row; 6]))).is_err());
+    assert!(summaries(response(
+        json!([{"sha":"bad","commit":{"message":"ignored"}}])
+    ))
+    .is_err());
+    assert!(branch_tips(response(json!([{"name":"bad\nname","commit":{"sha":OID}}]))).is_err());
+    assert!(summaries(json!({"status":403,"body":"[]"})).is_err());
+    assert!(branch_tips(json!({"status":200,"body":"invalid"})).is_err());
+}
+
+#[test]
+fn only_an_active_grant_is_returned_in_a_typed_access_answer() {
+    let grant = "a".repeat(32);
+    let ok = read_access(json!({"ready":true,"grant":grant,"write":true})).unwrap();
+    assert_eq!(ok.grant, Some([0xaa; 16]));
+    let token = "00000000000000000000fedcba987654";
+    assert_eq!(handle_text(handle(token).unwrap()), token);
+    assert!(handle(&token.to_uppercase()).is_err());
+    assert!(handle(&token[1..]).is_err());
+    assert!(!ok.pending && !ok.declined);
+    assert_eq!(
+        read_access(json!({"ready":false,"grant":grant})).unwrap(),
+        RepoAccess::default()
+    );
+    assert!(read_access(json!({"ready":true,"grant":"bad"})).is_err());
+}
+
+#[test]
+fn preview_keeps_wire_budget_for_equal_fixture_rows() {
+    // Same rows as tests/preview-wire.mjs. Measure actual PSSZ payloads.
+    let branches: Vec<_> = ["dev", "main"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| json!({"name":name,"commit":{"sha":i.to_string().repeat(40)}}))
+        .collect();
+    let commits: Vec<_> = (0..5).map(|i|
+        json!({"sha":i.to_string().repeat(40),"commit":{"message":format!("Summary {i}\nnot shown")}})
+    ).collect();
+    let reply =
+        |rows: Vec<Value>| json!({"status":200,"body":json!(rows).to_string(),"headers":{}});
+    let branch_response = reply(branches);
+    let commit_response = reply(commits);
+    let legacy = |v: &Value| psio::to_pssz(&response(v.clone()).unwrap()).len();
+    assert_eq!(legacy(&branch_response), 209);
+    assert_eq!(legacy(&commit_response), 568);
+    assert_eq!(
+        psio::to_pssz(&branch_tips(branch_response).unwrap()).len(),
+        71
+    );
+    assert_eq!(
+        psio::to_pssz(&summaries(commit_response).unwrap()).len(),
+        205
+    );
+}

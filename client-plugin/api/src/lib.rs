@@ -3,6 +3,30 @@
 //! for approval. Only GitHub's own view can set up Vault or edit other grants.
 pub const SERVICE: &str = "github";
 
+use psio::{JsonText, PsszPack, PsszUnpack, ToPsszSchema};
+
+/// Repository read permission for an app. An absent grant gives no access.
+#[derive(Clone, Default, Debug, PartialEq, Eq, PsszPack, PsszUnpack, ToPsszSchema, JsonText)]
+pub struct RepoAccess {
+    pub grant: Option<[u8; 16]>,
+    pub pending: bool,
+    pub declined: bool,
+}
+
+/// A Git branch and the 20-byte object ID it names.
+#[derive(Clone, Debug, PartialEq, Eq, PsszPack, PsszUnpack, ToPsszSchema, JsonText)]
+pub struct BranchTip {
+    pub name: String,
+    pub sha: [u8; 20],
+}
+
+/// A commit and the first 180 characters of its subject.
+#[derive(Clone, Debug, PartialEq, Eq, PsszPack, PsszUnpack, ToPsszSchema, JsonText)]
+pub struct CommitSummary {
+    pub sha: [u8; 20],
+    pub summary: String,
+}
+
 psibase_client_plugin::interface! {
     pub trait Api = "github" {
         fn login(user: String, service: String, chain: String);
@@ -19,6 +43,16 @@ psibase_client_plugin::interface! {
         /// A JSON-encoded Operation, never a URL, arbitrary body or headers.
         fn execute(repo: String, grant: String, job: String, operation: String) -> String;
         fn cancel(repo: String, job: String);
+        /// Request a repository read grant, never write, discovery or identity access.
+        fn request_repository(repo: String) -> [u8; 16];
+        /// Check the caller's read grant for one repository.
+        fn repository_access(repo: String) -> RepoAccess;
+        /// Collect a repository decision. Identity and account-wide requests are excluded.
+        fn poll_repository(id: [u8; 16]) -> RepoAccess;
+        /// The first 100 branch names and object IDs. Read only.
+        fn repository_branches(repo: String, grant: [u8; 16], job: [u8; 16]) -> Vec<BranchTip>;
+        /// Up to five subjects starting at the supplied commit. Read only.
+        fn recent_commits(repo: String, grant: [u8; 16], job: [u8; 16], sha: [u8; 20]) -> Vec<CommitSummary>;
         // Only github/view can call these methods.
         /// GitHub view only. Read a repository without any write operation.
         fn browse(repo: String, operation: String) -> String;

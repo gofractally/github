@@ -3,7 +3,7 @@
   "version": 1,
   "schemas": {
     "schema/client-api.json": {
-      "sha256": "e084b276164d10912bb9b46eb8cbcc933d5144fc78851ec6ddc65ff3dbb7d73e",
+      "sha256": "ce7a195361f5320c3dae950e62329e1a3cbbd1bba54e0cba8049ccd0431b294f",
       "entries": {
         "Client/github/status": {
           "description": "Check the calling app’s access without prompting. An exact repository grant takes precedence over a broader one.",
@@ -57,6 +57,46 @@
           },
           "returns": "JSON text with numeric status, body as a string and headers, optionally including link for pagination. Parse a successful JSON body separately. Unsuccessful HTTP responses have an empty body. Repository discovery limits entries to full_name and private.",
           "example": "For repo \"gofractally/git\", pass operation as the JSON string {\"op\":\"ref\",\"branch\":\"main\"}. For repo \"*\", use {\"op\":\"repositories\",\"page\":1}."
+        },
+        "Client/github/request_repository": {
+          "description": "Ask for read access to a single repository on behalf of the initiating app.",
+          "params": {
+            "repo": "A single GitHub owner/repository."
+          },
+          "returns": "A 16-byte request ID. Render it in lowercase hexadecimal only for the GitHub approval URL. Poll with the original bytes."
+        },
+        "Client/github/repository_access": {
+          "description": "Check the caller’s read access for a repository without prompting.",
+          "params": {
+            "repo": "A single GitHub owner/repository. The account-wide wildcard is invalid here."
+          },
+          "returns": "RepoAccess with an optional 16-byte grant, pending and declined. Only a present grant permits a read."
+        },
+        "Client/github/poll_repository": {
+          "description": "Collect the decision for a named repository. This method cannot consume identity or discovery requests.",
+          "params": {
+            "id": "The 16-byte ID returned by request_repository for this app and user."
+          },
+          "returns": "RepoAccess with an optional 16-byte grant, pending and declined. Only a present grant permits a read."
+        },
+        "Client/github/repository_branches": {
+          "description": "List the first page of branch tips. The provider rechecks the app’s grant when the response arrives.",
+          "params": {
+            "repo": "A single GitHub owner/repository. The account-wide wildcard is invalid here.",
+            "grant": "The 16-byte grant from repository_access or poll_repository.",
+            "job": "A fresh 16-byte job ID. Convert to lowercase hexadecimal for the separate cancel method."
+          },
+          "returns": "Up to 100 BranchTip records with name and a 20-byte sha."
+        },
+        "Client/github/recent_commits": {
+          "description": "Read up to five commit subjects starting at the requested revision.",
+          "params": {
+            "repo": "A single GitHub owner/repository. The account-wide wildcard is invalid here.",
+            "grant": "The 16-byte grant from repository_access or poll_repository.",
+            "job": "A fresh 16-byte job ID. Convert to lowercase hexadecimal for the separate cancel method.",
+            "sha": "The 20-byte object ID from a branch tip."
+          },
+          "returns": "CommitSummary records with a 20-byte sha and the first line of the message, limited to 180 characters."
         },
         "Client/github/cancel": {
           "description": "Ask Supervisor to stop the caller’s outstanding GitHub operation.",
@@ -200,9 +240,9 @@
     }
   },
   "files": {
-    "schema/client-api.json": "e084b276164d10912bb9b46eb8cbcc933d5144fc78851ec6ddc65ff3dbb7d73e",
+    "schema/client-api.json": "ce7a195361f5320c3dae950e62329e1a3cbbd1bba54e0cba8049ccd0431b294f",
     "schema/live.bin": "a4fd699f36e4bc89eab3dfbd014f2f6c18c04df121d961746afb86806b1eb678",
     "schema/live.graphql": "06f72e65bce764414bbb6faa4f4bcd0714dd6d05081e1fb4e428b5714c5b4bc0",
-    "schema/client.json": "f8a198755e49242cc0c1f3ef3d811ea16eb73a3cd97cb8b475ea0b4dbd209a92"
+    "schema/client.json": "e35dd722cb4ad1c75b01c50cada24f444158566a9d1c748808651c099a6c31e1"
   }
 }
