@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "interfaces": {},
+  "libraries": {},
+  "packages": {
+    "deps/github": {
+      "publisher": "github",
+      "handle": "bafybeigtm6h3mtjigxfck5dbzvpvc3zqx3v2fimlk4sebb3chxtl2fyeme",
+      "revision": "976f4e889fa7e852af4da9fe35ac3a9652d7c344",
+      "locations": [
+        "https://github.com/gofractally/github/tree/976f4e889fa7e852af4da9fe35ac3a9652d7c344/deps/github"
+      ]
+    },
+    "libraries/ipfs-core": {
+      "publisher": "ipfs",
+      "handle": "bafybeifjzj5fja2u5flx6iuqdsmr7mh57hrzajdzhzmqo52t2flwbt4ooa",
+      "revision": "438949b575db9472e9f579616d5fb5f7041c41ef",
+      "locations": [
+        "https://github.com/gofractally/ipfs/tree/438949b575db9472e9f579616d5fb5f7041c41ef/libraries/ipfs-core"
+      ]
+    }
+  }
+}
