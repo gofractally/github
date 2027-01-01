@@ -1048,7 +1048,7 @@ impl ApiHandler for Github {
     }
 }
 pcp::export! {
-    contract: 4,
+    contract: 6,
     interfaces:[api::Tag],
     tables:[Catalog],
     dispatch:|m:pcp::Incoming| async move { api_dispatch(&Github,&m.method,&m.body).await },
