@@ -238,9 +238,23 @@ fn reviewed(ask: &Ask, connection: &Connection) -> bool {
         .is_some_and(|(slot, version)| slot == &connection.repo && version == &connection.version)
 }
 
+// The host's call for a credential kept in the Vault. The base's plugin
+// library does not declare it, so this plugin declares what it asks. A host
+// without the call answers "no such method".
+mod asked {
+    psibase_client_plugin::interface! {
+        pub trait Api = "host" {
+            fn http_credential(request: String) -> String;
+        }
+    }
+}
+fn http_credential(request: String) -> pcp::Call<String> {
+    asked::api::Proxy(pcp::Remote::new(envelope::HOST).timeout(0)).http_credential(request)
+}
+
 async fn credential(repo: &str, mut command: Value) -> Result<Value> {
     command["name"] = json!(slot(repo));
-    let result = host::http_credential(command.to_string())
+    let result = http_credential(command.to_string())
         .await
         .map_err(|_| refused())?;
     serde_json::from_str(&result).map_err(|_| refused())
